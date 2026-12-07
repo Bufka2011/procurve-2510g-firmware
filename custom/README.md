@@ -4,6 +4,7 @@
 
 | Файл | Назначение |
 | --- | --- |
+| [`fanthr/`](fanthr/README.md) | Команда `fan-speed-threshold`: сборка `Y_11_52_fanthr.swi`, исходник патча, проверки в эмуляторе |
 | [`build_swi.py`](build_swi.py) | Сборка `.swi` из изменённой полезной нагрузки, проверка и распаковка образов |
 | [`view_switch_log.py`](view_switch_log.py) | Сводка повторяющихся `Fan failure` в скопированном журнале свича |
 | [`ghidra_scripts/BuildFanQuiet.java`](ghidra_scripts/BuildFanQuiet.java) | Режим `show logging -r fan-quiet`, сборка и проверка в эмуляторе Ghidra |
