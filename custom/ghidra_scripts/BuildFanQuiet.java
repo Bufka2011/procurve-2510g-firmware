@@ -5,6 +5,8 @@ import ghidra.app.emulator.EmulatorHelper;
 import ghidra.app.plugin.assembler.Assembler;
 import ghidra.app.plugin.assembler.Assemblers;
 import ghidra.app.script.GhidraScript;
+import ghidra.pcode.emulate.BreakCallBack;
+import ghidra.pcode.pcoderaw.PcodeOpRaw;
 import ghidra.program.model.address.Address;
 
 import java.nio.charset.StandardCharsets;
@@ -154,6 +156,13 @@ public class BuildFanQuiet extends GhidraScript {
     private void verify(byte[] call, byte[] routine, String event, String search, boolean visible)
             throws Exception {
         EmulatorHelper emulator = new EmulatorHelper(currentProgram);
+        // Ghidra 12 models jr/jalr with a setISAMode p-code op; the image is plain MIPS32.
+        emulator.registerCallOtherCallback("setISAMode", new BreakCallBack() {
+            @Override
+            public boolean pcodeCallback(PcodeOpRaw op) {
+                return true;
+            }
+        });
         try {
             if (call != null) {
                 emulator.writeMemory(toAddr(CALL_SITE), call);
