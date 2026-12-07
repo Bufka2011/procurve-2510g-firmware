@@ -1,0 +1,3 @@
+recovered/decompiled/*.c text eol=lf whitespace=-blank-at-eof
+recovered/decompiled/*.tsv text eol=lf
+recovered/decompiled/functions.tsv whitespace=-blank-at-eol

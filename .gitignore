@@ -1,2 +1,3 @@
 *.swi
 __pycache__/
+/build/
