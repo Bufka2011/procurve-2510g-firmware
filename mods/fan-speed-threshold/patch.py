@@ -1,4 +1,4 @@
-"""Fan speed threshold patch for HP ProCurve 2510G Y.11.52 (build 133).
+"""fan-speed-threshold mod for HP ProCurve 2510G Y.11.52 (build 133).
 
 Adds to the CLI:
   configure:  [no] fan-speed-threshold <500-15000>

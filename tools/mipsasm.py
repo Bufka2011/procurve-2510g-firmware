@@ -1,6 +1,6 @@
 """Minimal two-pass MIPS32 big-endian assembler for firmware patches.
 
-Supports the instruction subset used by fanthr_asm.py, labels, `.word`,
+Supports the instruction subset used by the mods in mods/, labels, `.word`,
 `.asciz`, `.align` and `.space`. Branch delay slots are not filled
 automatically: every branch or jump must be followed by its delay-slot
 instruction in the source.

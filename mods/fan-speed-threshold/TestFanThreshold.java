@@ -1,6 +1,6 @@
 // Emulate the fan-speed-threshold patch on the Y.11.52 code in Ghidra.
 // Arguments: the patched flat payload, then name:address pairs for the patch labels.
-// Run through custom/fanthr/run_emulation_tests.py, which supplies both.
+// Run through mods/fan-speed-threshold/run_tests.py, which supplies both.
 //@category Firmware
 
 import ghidra.app.emulator.EmulatorHelper;
