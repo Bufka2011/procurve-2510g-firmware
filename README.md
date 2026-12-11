@@ -20,7 +20,34 @@ The stock firmware (VxWorks 5.4, big-endian MIPS32) is kept as it is. The new co
 
 ## Building
 
-The stock `Y_11_52.swi` is not in the repository. Requires Python 3.10+ and LLVM 15+ (`winget install LLVM.LLVM` on Windows). From the repository root in PowerShell:
+### Getting the stock image
+
+The stock `Y_11_52.swi` is HPE's copyrighted firmware, so it is not in the repository. Get it from one of these:
+
+- **HPE Networking support portal** (official, needs an HPE account): search for "2510G" and download software version Y.11.52.
+- **Your switch**: if it runs Y.11.52, copy the image to a TFTP server on your PC (for example Tftpd64 on Windows). Check with `show flash` that the primary slot holds Y.11.52 first:
+  ```
+  copy flash tftp <pc-ip> Y_11_52.swi primary
+  ```
+- **Third-party mirror**: [downloads.lowrise.co.uk, "HP 2510 Switch Series"](https://downloads.lowrise.co.uk/downloads/Drivers%20AND%20Firmware/Switches/HP%202510%20Switch%20Series/). Not affiliated with HPE: check the hash below before use.
+
+Whatever the source, the file must match exactly. `build.py` refuses any other image.
+
+| | |
+| --- | --- |
+| File | `Y_11_52.swi`, 3,391,520 bytes |
+| Version | Y.11.52, build 133 |
+| SHA-256 | `ea701f0be3f63db0131f634a38acad1b6a00721417b899c1d41d6d1f07a27fa5` |
+
+Check it in PowerShell:
+
+```powershell
+Get-FileHash .\Y_11_52.swi -Algorithm SHA256
+```
+
+### Building the custom image
+
+Requires Python 3.10+ and LLVM 15+ (`winget install LLVM.LLVM` on Windows). From the repository root in PowerShell:
 
 ```powershell
 py .\build.py path\to\Y_11_52.swi .\build\Y_11_52_custom.swi
