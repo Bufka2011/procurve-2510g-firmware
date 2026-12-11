@@ -1,6 +1,6 @@
-# Fan speed threshold for Y.11.52
+# fan-speed-threshold
 
-A mod for the HP ProCurve 2510G-24 (J9279A), firmware Y.11.52 build 133. It measures the real fan speed, so quiet aftermarket fans no longer cause false `Fan failure` warnings. It adds these CLI commands:
+The one feature of this custom firmware, for the HP ProCurve 2510G-24 (J9279A), Y.11.52 build 133. It measures the real fan speed, so quiet aftermarket fans no longer cause false `Fan failure` warnings. It adds these CLI commands:
 
 ```
 configure
@@ -11,15 +11,7 @@ show fan-speed-threshold
 
 With no threshold set, the firmware behaves like the original: the fan check calls the stock routine unchanged.
 
-This mod is written in MIPS assembly as a binary patch, from before custom code could be written in C (see [docs/custom-code.md](../../docs/custom-code.md)). It is to be rewritten in C.
-
-## Files
-
-| File | Purpose |
-| --- | --- |
-| [`patch.py`](patch.py) | Mod source in MIPS assembly, list of hook sites and the original bytes expected there |
-| [`run_tests.py`](run_tests.py) | Runs the emulator tests in Ghidra |
-| [`TestFanThreshold.java`](TestFanThreshold.java) | The emulator tests |
+The code is [`src/fan_speed_threshold.c`](../src/fan_speed_threshold.c). How it is built into the stock firmware: [custom-code.md](custom-code.md).
 
 ## How it works
 
@@ -27,7 +19,7 @@ This mod is written in MIPS assembly as a binary patch, from before custom code 
 
 Once a second, the stock check turns on full fan speed, waits 50 ms and reads the fan bit in EPLD register `0xba000000` once (bit `N-1` for fan N). The CPU has no other information about the fan: no tachometer counter or threshold register was found in the firmware.
 
-The patch assumes that this bit follows the fan sense line. The stock Nidec fan seems to drive a static "running / stopped" level on it. A Noctua NF-A4x20 FLX drives a tachometer signal there, 2 pulses per revolution. A single read at a random moment sees either the high or the low level, hence the alternating `Fan failure` and `Fan OK`. **This assumption has not been tested on a real switch.** See [Flashing and testing on the switch](#flashing-and-testing-on-the-switch).
+The feature assumes that this bit follows the fan sense line. The stock Nidec fan seems to drive a static "running / stopped" level on it. A Noctua NF-A4x20 FLX drives a tachometer signal there, 2 pulses per revolution. A single read at a random moment sees either the high or the low level, hence the alternating `Fan failure` and `Fan OK`. **This assumption has not been tested on a real switch.** See [Flashing and testing on the switch](#flashing-and-testing-on-the-switch).
 
 With a threshold set, the fan check does this:
 
@@ -65,20 +57,19 @@ Limitations of this storage:
 - Changing only the threshold does not set the stock "Running configuration has been changed" flag. So the firmware will not warn about an unsaved threshold on reboot.
 - A config loaded with `copy tftp startup-config` that contains `fan-speed-threshold` applies the value at once. It is written to `/flash/fanthr` on the next `write memory`.
 
-## Changes to the image
+## Changes to the stock code
 
-All addresses are in the flat payload loaded at `0x80001000`.
+The code and data, about 3 KB, are loaded at `0x80ae9780` (see [custom-code.md](custom-code.md)). In the stock code:
 
 | Address | Before | After |
 | --- | --- | --- |
-| `0x80419720`-`0x8041a2d8` | Start of three Broadcom SDK clock diagnostic functions. Nothing calls, jumps to, points to or builds a `lui`/`addiu` pair for `0x80419720`-`0x8041dc4f` | New code, command entries, strings and variables (3001 bytes) |
-| `0x802db93c` | `jal 0x802caf90` (stock bit check) | `jal fan_check` |
-| `0x8012f424` | First two instructions of the config save routine | `j save_hook; nop`. The moved instructions run in `save_stock` before returning to `0x8012f42c` |
-| `0x807630c4` | Pointer to the SYSTEM record running-config generator `0x8017dc2c` | Pointer to `gen_system`: the stock generator, then the threshold line |
-| `0x80773d90` | Terminator of the configure command table (`0x807733d0`) | `fan-speed-threshold` entry |
-| `0x80773dc4` | Name strings `protected-ports`, `arp`, `loop-protect`, `tftp`, `fastboot` | New terminator. The strings are moved to the new block and the entry pointers updated |
-| `0x80766bc8` | Terminator of the show command table (`0x80766034`) | `show fan-speed-threshold` entry |
-| `0x80766bfc` | Strings `vlans`, `version`, `trunks`, `timep`, `uptime`, `time`, `terminal` | New terminator. The strings are moved |
+| `0x802db93c` | In the fan monitor `0x802db928`: `jal 0x802caf90` (stock bit check) | Calls `fan_check` (`HOOK_CALL`) |
+| `0x8012f424` | Start of the config save routine | Jumps to `save_config`, which runs the stock routine and then stores the threshold (`WRAP_FUNCTION`) |
+| `0x807630c4` | Pointer to the SYSTEM record running-config generator `0x8017dc2c` | Pointer to `gen_system`: the stock generator, then the threshold line (`HOOK_POINTER`) |
+| `0x80773d90` | Terminator of the configure command table (`0x807733d0`) | `fan-speed-threshold` entry (`CLI_APPEND`) |
+| `0x80773dc4` | Name strings `protected-ports`, `arp`, `loop-protect`, `tftp`, `fastboot` | The moved terminator. The strings move to the custom code and the table entries are repointed |
+| `0x80766bc8` | Terminator of the show command table (`0x80766034`) | `show fan-speed-threshold` entry (`CLI_APPEND`) |
+| `0x80766bfc` | Strings `vlans`, `version`, `trunks`, `timep`, `uptime`, `time`, `terminal` | The moved terminator. The strings move |
 
 ### Command entry
 
@@ -89,7 +80,7 @@ The CLI table is made of 0x34-byte entries: name, identifier, argument type, fla
 - Flags `0x8a3`: 0x800 optional subtree, 0x80 configure-level command, 0x20 `no` allowed.
 - Identifier `0x271` is not used anywhere else in the image.
 - The subtree has one element `rpm` with identifier `0x273`, type `0x1c` (number) and flags `0x00201025`. The range descriptor is `{500, "Min", 15000, "Max"}`, the same format as `mac-age-time` and `max-vlans`.
-- The handler `cfg_handler` reads the `no` flag from any node of the parsed command, because the parser sets it on the last node. For `fan-speed-threshold` without a number, the handler prints the stock `Incomplete input` error.
+- The handler `configure_handler` reads the `no` flag from any node of the parsed command, because the parser sets it on the last node. For `fan-speed-threshold` without a number, the handler prints the stock `Incomplete input` error.
 
 `show fan-speed-threshold` uses identifier `0x272` and flags `0x83`, like `show fastboot`.
 
@@ -106,45 +97,17 @@ The state and failure count come from the stock monitor. The speed is measured w
 
 ## Building
 
-The mod is part of the default custom build, see [Building](../../README.md#building) in the main README. To build an image with this mod alone:
+See [Building](../README.md#building) in the main README:
 
 ```powershell
-$image = 'path\to\Y_11_52.swi'
-py .\build.py $image .\build\Y_11_52_fanthr.swi --mods fan-speed-threshold
+py .\build.py path\to\Y_11_52.swi .\build\Y_11_52_custom.swi
 ```
 
-`patch.py` checks the original bytes at every hook site before changing anything. The source is assembled with [`tools/mipsasm.py`](../../tools/mipsasm.py). The build is deterministic. With this mod alone, the payload SHA-256 is `453c2f34480bb2e596b39862202eb7f5ab93eaa29b95d272ad9fd9e89cfb0c6b`.
+## How it was checked
 
-## Emulator tests
+Before the switch, the feature was run in an emulator on the real stock code: the firmware's own CLI parser, help, running-config output, fan monitor and save routine, with a simulated tachometer signal. Command parsing, range checks, `no`, abbreviations, help text, the measurement from 600 to 9000 RPM, glitch filtering, the three-reading debounce, the hysteresis, a stopped or unplugged fan, the log events through the stock monitor, loading and saving `/flash/fanthr`, and the `show` output all behave as described above. The C code gives the same results as the earlier assembly version of the feature in all 83 checks.
 
-Needs the Ghidra project from [`docs/reproduce.md`](../../docs/reproduce.md).
-
-```powershell
-$ghidra = 'path\to\ghidra_12.2_PUBLIC\support\analyzeHeadless.bat'
-$project = Join-Path $env:TEMP 'procurve-y1152\Y1152'
-py .\mods\fan-speed-threshold\run_tests.py $image $ghidra $project
-```
-
-Expected last line: `RESULT: 90 passed, 0 failed`. The real firmware code with the patch applied is emulated. Only OS functions are stubbed: `malloc`, semaphores, `printf`/`sprintf` and file operations on a model of `/flash`. The EPLD register and CP0 Count are modelled as a tachometer signal at a given speed.
-
-What is tested:
-
-- **Tables.** Both tables contain the new command and all the old ones, and lookup by identifier works.
-- **CLI parser** (the firmware's own parser and session setup):
-  - `fan-speed-threshold 500` and `15000` are accepted; `499`, `15001` and `abc` are rejected.
-  - `no fan-speed-threshold` and `no fan-speed-threshold 3500` clear the threshold.
-  - `fan-speed-threshold` without a number gives `Incomplete input`.
-  - The abbreviation `fan-speed 4000` works.
-  - `fastboot`, `no fastboot` and `show version` call their stock handlers after the strings were moved.
-  - `show fan-speed-threshold` calls the new handler.
-- **Help.** `fan-speed-threshold ?` prints `<500-15000>  Minimum fan speed in RPM.`, and `no fan-speed-threshold ?` also prints `<cr>`. `fan` + Tab and `show fan` + Tab complete to the new commands. The help for `mac-age-time ?` is unchanged.
-- **running-config.** The line is printed by the firmware's own functions in the same format as the stock `mac-age-time 300` and `snmp-server contact`, after the SYSTEM record lines. There is no line for the default value.
-- **Measurement.** 600-9000 RPM within 2 %, fans are told apart by their bits, glitches are filtered. A stopped fan (line held at 0 or at 1) and 150 RPM read as 0.
-- **Failure decision.** The default mode calls the stock check. Three measurements to change state, the 3500 to 3850 RPM hysteresis and no flapping near the threshold are tested. A stopped fan fails at threshold 500, a disconnected one at 15000.
-- **The whole monitor** (`0x802db928` with the patched call): stopping a fan gives one `chassis … Fan failure: Fan: 1  Failures: 1` event, restarting it gives one `Fan OK`.
-- **Storage.** Loading from the file, missing file, invalid value, retry while `/flash` is not ready. Saving through the hook at `0x8012f424`: the stock save result is kept, an unchanged value is not rewritten, the default value deletes the file.
-
-What the emulator does not test:
+Not covered by the emulator:
 
 - How the EPLD bit behaves with a Noctua fan on the real board.
 - Whether boot loader N.10.02 boots the image.
@@ -155,7 +118,7 @@ What the emulator does not test:
 
 The image goes into the secondary slot. Primary stays stock.
 
-1. Copy the built image (here `Y_11_52_custom.swi`) to a TFTP server and download it:
+1. Copy `Y_11_52_custom.swi` to a TFTP server and download it:
 
    ```
    copy tftp flash <IP> Y_11_52_custom.swi secondary
@@ -167,6 +130,8 @@ The image goes into the secondary slot. Primary stays stock.
    ```
    boot system flash secondary
    ```
+
+   If it comes up, the custom code is loaded: `show flash` lists build `133c` for secondary, and the `fan-speed-threshold` commands exist.
 
 3. Check that the EPLD bit assumption holds. No threshold is set yet, so the stock check is running:
 
@@ -194,5 +159,5 @@ To roll back to the stock firmware: `boot system flash primary`. The switch conf
 
 Risks:
 
-- Boot loader N.10.02 may check more than the CRC. Then secondary will not boot. Choose primary in the boot loader menu or with `boot system flash primary`.
+- Boot loader N.10.02 may check more than the CRC, or may not accept the larger payload (see [custom-code.md](custom-code.md#building)). Then secondary will not boot. Choose primary in the boot loader menu or with `boot system flash primary`.
 - With a threshold set, the check uses about 5 % of CPU time in the chassis task.

@@ -41,8 +41,6 @@ New-Item -ItemType Directory -Force $project | Out-Null
 
 The scripts refuse to overwrite existing files, so use new file and folder names for each export. Ghidra rejects project paths that contain a component starting with a dot, which is why the project is created in `%TEMP%`.
 
-The same Ghidra project is used by the emulator tests in [`mods/`](../mods).
-
 ## Result
 
 The committed result is in [`recovered/`](../recovered):
