@@ -11,6 +11,8 @@ show fan-speed-threshold
 
 With no threshold set, the firmware behaves like the original: the fan check calls the stock routine unchanged.
 
+This mod is written in MIPS assembly as a binary patch, from before custom code could be written in C (see [docs/custom-code.md](../../docs/custom-code.md)). It is to be rewritten in C.
+
 ## Files
 
 | File | Purpose |

@@ -33,3 +33,11 @@ A hardware threshold would need to know where the EPLD fan status bits come from
 ## Export limitations
 
 Ghidra treats the flat image as one segment that holds both code and data. The index entry at `0x8067772c` failed to decompile. The bytes there start with the string `crashLogFileShow`, so this is data misread as a function. Other automatically recovered names, function boundaries and signatures also need to be checked against the machine code.
+
+## Memory layout at start
+
+`usrInit` (`0x800024b4`) clears the BSS from `0x8091d370` to `0x80ae9780` (`end`), then calls `kernelInit` (`0x8060f560`) with the root task `0x80002584`, a 20 000-byte root stack, the heap from `end + (sysMemTop - end) / 16` to `sysMemTop`, and a 10 000-byte interrupt stack. `sysMemTop` is `0x80003438`; it rounds the RAM top down to 8 KiB.
+
+The 1/16 gap below the heap is the default pool of the WDB debug agent. The root task starts the agent on serial channel 1 (`0x800015b8`), and nothing on the switch allocates from the pool. The custom code is loaded there, see [custom-code.md](custom-code.md).
+
+The image has no symbol table: none of the VxWorks routine names appear in it. The VxWorks a.out loader is linked in, but it cannot resolve the firmware's routines by name.
