@@ -24,7 +24,7 @@ The log handler gets a ready-made binary fan status from the board. There is no 
 
 Writing `0xba000006` switches the maximum fan speed mode. The register accesses and diagnostics reviewed show no tachometer counter and no threshold register. Direct accesses were searched by `lui` with base `0xba00`, the offset calculation and the load and store instructions. This search does not cover every indirect access.
 
-A hardware threshold would need to know where the EPLD fan status bits come from and whether the CPU can reach a tachometer counter or a programmable threshold. The chip markings near the fan connectors, the board revision and the stock fan model would help identify that interface. The [fan-speed-threshold mod](../mods/fan-speed-threshold/README.md) works around this by timing the status bit in software.
+A hardware threshold would need to know where the EPLD fan status bits come from and whether the CPU can reach a tachometer counter or a programmable threshold. The chip markings near the fan connectors, the board revision and the stock fan model would help identify that interface. The [fan-speed-threshold feature](fan-speed-threshold.md) works around this by timing the status bit in software.
 
 ## Log display
 

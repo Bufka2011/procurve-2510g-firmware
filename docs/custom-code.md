@@ -23,29 +23,41 @@ The payload in the `.swi` is extended to `0x80ae9780` with zeros (the stock BSS,
 
 | File | Purpose |
 | --- | --- |
-| [`src/firmware.h`](../src/firmware.h), [`src/firmware.ld`](../src/firmware.ld) | Stock routines and their addresses. The firmware has no symbol table, so the names are ours |
-| [`src/custom.h`](../src/custom.h) | `HOOK_CALL` and the custom region bounds |
+| [`src/fan_speed_threshold.c`](../src/fan_speed_threshold.c) | The feature |
+| [`src/firmware.h`](../src/firmware.h), [`src/firmware.ld`](../src/firmware.ld) | Stock routines, variables and structures, and their addresses. The firmware has no symbol table, so the names are ours |
+| [`src/custom.h`](../src/custom.h) | The hook macros |
 | [`src/link.ld`](../src/link.ld) | Places all code and data at `0x80ae9780` |
 | [`src/runtime.c`](../src/runtime.c) | `memcpy` and `memset`, which the compiler may call on its own |
-| [`src/show_version.c`](../src/show_version.c) | Example: adds three lines to `show version` |
 
-A feature is a `.c` file in `src/`. It calls stock routines declared in `firmware.h` and hooks into the stock code with `HOOK_CALL`:
+A feature is a `.c` file in `src/`. It calls stock routines declared in `firmware.h` and hooks into the stock code with the macros from `custom.h`:
+
+| Macro | Effect | Used for |
+| --- | --- | --- |
+| `HOOK_CALL(site, original, function)` | The `jal original` at `site` calls `function` instead. Other callers of `original` are unchanged | The fan monitor calls our check instead of the stock bit check |
+| `HOOK_POINTER(site, original, function)` | A pointer to `original` in a stock table points to `function` instead | The running-config generator of the SYSTEM record |
+| `WRAP_FUNCTION(site, wrapper, original)` | Every call of the stock function goes to `wrapper`, which can call the stock function through `original` | `write memory`: save as usual, then store the threshold |
+| `CLI_APPEND(table, terminator, entry)` | Adds a command to a stock CLI table | `fan-speed-threshold` and `show fan-speed-threshold` |
+
+Example from the feature:
 
 ```c
-#include "custom.h"
-#include "firmware.h"
+static int save_config(void);
+WRAP_FUNCTION(0x8012f424, save_config, stock_save_config);
 
-static void show_version_tail(const char *boot_image_line)
+static int save_config(void)
 {
-    fw_printf("%s", boot_image_line);          /* what the stock call did */
-    fw_printf("Custom build:   %s\n", CUSTOM_VERSION);
+    int result = stock_save_config();      /* the stock save routine */
+    /* ... store the threshold in /flash/fanthr ... */
+    return result;
 }
-
-/* At 0x8018f118 the stock code calls 0x805f2918 (printf). Call ours instead. */
-HOOK_CALL(0x8018f118, 0x805f2918, show_version_tail);
 ```
 
-`HOOK_CALL(site, original, function)` replaces a `jal original` instruction at `site`. The build checks that the instruction is there, so a hook cannot be applied to the wrong code. The custom function gets the same arguments and returns to the stock caller.
+Every hook checks what it replaces, and the build stops instead of producing a broken image:
+
+- `HOOK_CALL` and `HOOK_POINTER` check that the stock call or pointer is the expected one.
+- `WRAP_FUNCTION` moves the first two instructions of the stock function to a trampoline. It refuses if they are jumps or branches, or if any code branches into them.
+- `CLI_APPEND` moves the table terminator down one entry. The bytes it then covers hold strings; the build moves those strings into the custom code and repoints the table entries that use them. It refuses if anything else refers to those bytes or if they hold anything but strings.
+- Two hooks may not change the same bytes, and the code may not exceed the size limit.
 
 To add a stock routine, read it in [`recovered/decompiled/`](../recovered/decompiled), declare it in `firmware.h` and give its address in `firmware.ld`.
 
@@ -55,37 +67,17 @@ Rules that follow from running inside the stock firmware:
 - Global variables start as written in the source, zeros included. There are no constructors.
 - Code runs in the stock tasks that call it: keep hooks short and do not block.
 
-## Building and testing
+## Building
 
-Requires LLVM 15 or newer (`clang`, `ld.lld`, `llvm-objcopy` on `PATH`; on Windows `winget install LLVM.LLVM`) and, for the tests, `py -m pip install unicorn`.
+Requires LLVM 15 or newer (`clang`, `ld.lld`, `llvm-objcopy`, `llvm-nm` on `PATH`; on Windows `winget install LLVM.LLVM`).
 
 ```powershell
-py .\build.py $image .\build\Y_11_52_custom.swi              # C code and all mods
-py .\build.py $image .\build\Y_11_52_c.swi --mods none         # C code only
-$env:Y_11_52_SWI = $image; py -m unittest discover tests
+py .\build.py path\to\Y_11_52.swi .\build\Y_11_52_custom.swi
 ```
 
-The tests in [`tests/`](../tests) run the stock `show version` handler with the hook in the [Unicorn](https://www.unicorn-engine.org/) emulator. They check that the stock lines are unchanged, the custom lines are right, the image passes all checksum checks, and that hooks for the wrong instruction, code outside the region or code over the limit are refused.
+The output lists the address and size of the custom code and every changed range of the stock code.
 
-## First test on the switch
-
-Not yet tested: whether boot loader N.10.02 accepts a payload of 11.4 MB instead of 9.5 MB. If the boot loader itself uses RAM above `0x8091d370`, the extended image will not boot. Primary stays stock, so this is safe to try:
-
-1. Build the C code alone: `py .\build.py $image .\build\Y_11_52_c.swi --mods none`.
-2. `copy tftp flash <IP> Y_11_52_c.swi secondary`, then `boot system flash secondary`.
-3. Run `show version`. It should end with:
-
-   ```
-   Boot Image:     Secondary
-   Custom build:   <commit>
-   Custom code:    0x80ae9780, 256 of <size> bytes used
-   Memory top:     0x<address>
-   ```
-
-   `<size>` is the real size of the region on this switch.
-4. If the switch does not start, power-cycle it, choose primary in the boot loader menu and boot the stock firmware.
-
-If the boot loader refuses the extended payload, the fallback is a small loader in dead stock code that reads the custom code from a file on `/flash` at start, the way the fan mod reads its setting.
+Not yet tested on a switch: whether boot loader N.10.02 accepts a payload of 11.4 MB instead of 9.5 MB. If the boot loader itself uses RAM above `0x8091d370`, the image will not boot. Flash it to the secondary slot so primary stays stock (see [fan-speed-threshold.md](fan-speed-threshold.md#flashing-and-testing-on-the-switch)). If the boot loader refuses it, the fallback is a small loader in dead stock code that reads the custom code from a file on `/flash` at start.
 
 ## Inspiration
 

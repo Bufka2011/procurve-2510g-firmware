@@ -1,68 +1,62 @@
 # Custom firmware for the HP ProCurve 2510G
 
-A custom build of the HP ProCurve 2510G firmware (J9279A / J9280A, Y.11.52 build 133) with my own changes on top of the stock image.
-The stock firmware is VxWorks 5.4 on big-endian MIPS32, loaded at `0x80001000`. It was decompiled with Ghidra to find where to make the changes.
+A custom build of the HP ProCurve 2510G firmware (J9279A / J9280A, Y.11.52 build 133).
+It adds one setting: **`fan-speed-threshold`**, the fan speed below which the switch reports a fan failure.
 
-New features are written in C in [`src/`](src). The build compiles them, loads them into RAM the stock firmware leaves unused, and redirects calls in the stock code to them. See [docs/custom-code.md](docs/custom-code.md).
+Why: with quiet aftermarket fans, the stock firmware fills the log with `Fan failure` / `Fan OK`. It only reads one status bit per fan, and with these fans that bit toggles. With a threshold set, the firmware measures the real fan speed instead. See [docs/fan-speed-threshold.md](docs/fan-speed-threshold.md).
 
-## Features
+```
+configure
+  fan-speed-threshold 3500
+  write memory
+show fan-speed-threshold
+```
 
-| Feature | Where | Status | What it does |
-| --- | --- | --- | --- |
-| Build info in `show version` | [`src/show_version.c`](src/show_version.c) | Emulator tested, not yet on a switch | Shows the custom build and the free space for custom code |
-| [`fan-speed-threshold`](mods/fan-speed-threshold/README.md) | `mods/` (assembly) | Emulator tested, not yet on a switch | Measures real fan RPM and adds `fan-speed-threshold`, so quiet aftermarket fans stop flooding the log with `Fan failure` |
-| [`fan-quiet`](mods/fan-quiet/README.md) | `mods/` (prototype) | Emulator only, not in the build | `show logging -r fan-quiet` hides `Fan failure` warnings |
+**Status:** not yet tested on a switch.
 
-The features in `mods/` are older binary patches written in assembly. They are to be rewritten in C.
+## How it works
+
+The stock firmware (VxWorks 5.4, big-endian MIPS32) is kept as it is. The new code is written in C in [`src/`](src). [`build.py`](build.py) compiles it, loads it into RAM the stock firmware leaves unused, and redirects a few calls in the stock code to it. See [docs/custom-code.md](docs/custom-code.md).
 
 ## Building
 
-The stock `Y_11_52.swi` is not in the repository. Requires Python 3.10+ and LLVM 15+ (`winget install LLVM.LLVM` on Windows). Commands are for PowerShell from the repository root.
+The stock `Y_11_52.swi` is not in the repository. Requires Python 3.10+ and LLVM 15+ (`winget install LLVM.LLVM` on Windows). From the repository root in PowerShell:
 
 ```powershell
-$image = 'path\to\Y_11_52.swi'
-py .\build.py $image .\build\Y_11_52_custom.swi
+py .\build.py path\to\Y_11_52.swi .\build\Y_11_52_custom.swi
 ```
 
-[`build.py`](build.py) checks the stock image, compiles `src/`, applies the mods listed in its `MODS`, repacks the image with all checksums and verifies it. The build number in the banner becomes `133c`. Options: `--mods name,...` or `--mods none` to choose mods, `--no-src` to leave out the C code. `build/` is ignored by Git and is the place for local files.
+The script checks the stock image, compiles `src/`, applies the hooks, repacks the image with all checksums and verifies it. The build number in the banner becomes `133c`. `build/` is ignored by Git and is the place for local files.
 
-Tests run the stock code with the changes in an emulator:
-
-```powershell
-py -m pip install unicorn
-$env:Y_11_52_SWI = $image; py -m unittest discover tests
-```
-
-How to flash the image and roll back: see [First test on the switch](docs/custom-code.md#first-test-on-the-switch).
+To flash it and roll back: [docs/fan-speed-threshold.md](docs/fan-speed-threshold.md#flashing-and-testing-on-the-switch).
 
 ## Layout
 
 | Path | What it is |
 | --- | --- |
 | [`build.py`](build.py) | Builds the custom firmware |
-| [`src/`](src) | Custom code in C, headers for stock routines, linker script |
-| [`tests/`](tests) | Emulator tests (Unicorn) |
-| [`mods/`](mods) | Older features as binary patches: `patch.py`, Ghidra tests and a README each |
-| [`tools/`](tools) | Python tools for `.swi` images and patching (see below) |
-| [`ghidra/`](ghidra) | Ghidra scripts that recovered the functions and exported the C pseudocode |
-| [`recovered/`](recovered) | Decompiled stock firmware: C for 20 459 functions, function index, `bootstrap.S`. A map for reading, not buildable source |
-| [`docs/`](docs) | [Custom code](docs/custom-code.md), [`.swi` format](docs/swi-format.md), [how to repeat the decompilation](docs/reproduce.md), [findings in the stock code](docs/findings.md) |
+| [`src/`](src) | The custom code in C, headers for the stock routines, linker script |
+| [`tools/`](tools) | Python tools for `.swi` images (see below) |
+| [`recovered/`](recovered) | Decompiled stock firmware: C for 20 459 functions. A map for finding where to make changes, not buildable source |
+| [`ghidra/`](ghidra) | Ghidra scripts that produced `recovered/` |
+| [`docs/`](docs) | Documentation (see below) |
 
 | Tool | Purpose |
 | --- | --- |
-| `tools/custom_code.py` | Compiles `src/` and places it in the payload (used by `build.py`) |
+| `tools/custom_code.py` | Compiles `src/` and applies its hooks (used by `build.py`) |
 | `tools/build_swi.py` | `unpack` / `build` / `verify` `.swi` images, recomputing every checksum |
-| `tools/mipsasm.py` | Small MIPS32 assembler used by the mods |
 | `tools/inspect_swi.py` | Print the header fields of a `.swi` image |
-| `tools/extract_payload.py` | Extract the flat payload (or an ELF for Ghidra) from the stock image and verify its hashes |
+| `tools/extract_payload.py` | Extract the flat payload (or an ELF for Ghidra) from the stock image |
 | `tools/map_code.py` | Follow direct branches and calls from entry points with Capstone |
 | `tools/view_switch_log.py` | Collapse repeated `Fan failure` lines in a copied `show logging -r` output |
 
-## Adding a feature
-
-1. Find the stock code to change in [`recovered/`](recovered) and note what you found in [`docs/findings.md`](docs/findings.md).
-2. Write a `.c` file in [`src/`](src). Declare the stock routines it needs in `firmware.h` / `firmware.ld` and hook into the stock code with `HOOK_CALL`. See [docs/custom-code.md](docs/custom-code.md).
-3. Add a test in [`tests/`](tests) that runs the stock code with the hook in the emulator.
+| Document | Contents |
+| --- | --- |
+| [`docs/fan-speed-threshold.md`](docs/fan-speed-threshold.md) | The feature: how it works, flashing and testing on the switch |
+| [`docs/custom-code.md`](docs/custom-code.md) | How custom code is built and hooked into the stock firmware |
+| [`docs/findings.md`](docs/findings.md) | What was found in the stock code |
+| [`docs/swi-format.md`](docs/swi-format.md) | Layout and checksums of the `.swi` image |
+| [`docs/reproduce.md`](docs/reproduce.md) | How to repeat the decompilation |
 
 ## Branches
 

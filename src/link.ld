@@ -18,6 +18,7 @@ SECTIONS
     .custom : {
         custom_start = .;
         *(.text .text.*)
+        *(.trampolines)
         *(.rodata .rodata.*)
         *(.data .data.*)
         *(.sdata .sdata.* .sbss .sbss.*)
