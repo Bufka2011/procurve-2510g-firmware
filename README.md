@@ -1,3 +1,7 @@
+# Slop Alert!
+
+This is mostly AI-generated. I know, shameful, but I just needed a small addition to my network switch system, I am not reverse-engineering the whole closed-source firmware just for that
+
 # Custom firmware for the HP ProCurve 2510G
 
 Custom firmware for the HP ProCurve 2510G (J9279A / J9280A), based on Y.11.52 build 133.
