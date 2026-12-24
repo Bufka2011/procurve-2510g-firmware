@@ -23,7 +23,7 @@ import custom_code  # noqa: E402
 from extract_payload import PAYLOAD_SHA256  # noqa: E402
 
 # Replaces the build number in the banner, so `show flash` tells the image apart.
-BUILD_TAG = "133c"
+BUILD_TAG = "133c2"
 
 
 def main() -> None:

@@ -19,7 +19,7 @@ The code is [`src/fan_speed_threshold.c`](../src/fan_speed_threshold.c). How it 
 
 Once a second, the stock check turns on full fan speed, waits 50 ms and reads the fan bit in EPLD register `0xba000000` once (bit `N-1` for fan N). The CPU has no other information about the fan: no tachometer counter or threshold register was found in the firmware.
 
-The feature assumes that this bit follows the fan sense line. The stock Nidec fan seems to drive a static "running / stopped" level on it. A Noctua NF-A4x20 FLX drives a tachometer signal there, 2 pulses per revolution. A single read at a random moment sees either the high or the low level, hence the alternating `Fan failure` and `Fan OK`. **This assumption has not been tested on a real switch.** See [Flashing and testing on the switch](#flashing-and-testing-on-the-switch).
+The feature assumes that this bit follows the fan sense line. The stock Nidec fan seems to drive a static "running / stopped" level on it. A Noctua NF-A4x20 FLX drives a tachometer signal there, 2 pulses per revolution. A single read at a random moment sees either the high or the low level, hence the alternating `Fan failure` and `Fan OK`. This was confirmed on a J9279A with the earlier assembly version: its two fans read 4650 and 4611 RPM.
 
 With a threshold set, the fan check does this:
 
@@ -29,6 +29,16 @@ With a threshold set, the fan check does this:
 4. RPM = 30 × Count rate / period. The shortest of three periods between rising edges is used. If no full period is seen in 250 ms, the speed is 0: the fan is stopped, disconnected or turning slower than about 240 RPM.
 
 A measurement takes 20-25 ms per fan at 5000 RPM and 250 ms for a stopped fan. It runs in the chassis task once a second.
+
+### Empty fan slots
+
+The firmware always reports four fan slots (`0x802ca83c`), but the J9279A has two fans. The bits of the empty slots stay at the "OK" level. Without special handling they would read 0 RPM and turn on the fault LED.
+
+- Fans 1 and 2 must always give a tachometer signal. Without it they have failed.
+- Slots 3 and up count as fans once they have given a tachometer signal since boot. Until then the level of the bit decides, as in the stock check, and `show` prints `n/a RPM`.
+- An empty slot is measured five times, then only its bit is read. Otherwise each one would take 250 ms of polling every second.
+
+On a model with four fans, a fan 3 or 4 that is already stopped at boot with its line low is not reported.
 
 ### Failure decision
 
@@ -91,6 +101,8 @@ Example output:
 
   Fan 1 :  4800 RPM  OK      Failures: 2
   Fan 2 :     0 RPM  Failed  Failures: 7
+  Fan 3 :   n/a RPM  OK      Failures: 0
+  Fan 4 :   n/a RPM  OK      Failures: 0
 ```
 
 The state and failure count come from the stock monitor. The speed is measured when the command runs, also in the default mode.
@@ -105,12 +117,11 @@ py .\build.py path\to\Y_11_52.swi .\build\Y_11_52_custom.swi
 
 ## How it was checked
 
-Before the switch, the feature was run in an emulator on the real stock code: the firmware's own CLI parser, help, running-config output, fan monitor and save routine, with a simulated tachometer signal. Command parsing, range checks, `no`, abbreviations, help text, the measurement from 600 to 9000 RPM, glitch filtering, the three-reading debounce, the hysteresis, a stopped or unplugged fan, the log events through the stock monitor, loading and saving `/flash/fanthr`, and the `show` output all behave as described above. The C code gives the same results as the earlier assembly version of the feature in all 83 checks.
+Before the switch, the feature was run in an emulator on the real stock code: the firmware's own CLI parser, help, running-config output, fan monitor and save routine, with a simulated tachometer signal. Command parsing, range checks, `no`, abbreviations, help text, the measurement from 600 to 9000 RPM, glitch filtering, the three-reading debounce, the hysteresis, a stopped or unplugged fan, the log events through the stock monitor, loading and saving `/flash/fanthr`, and the `show` output all behave as described above. The C code gives the same results as the earlier assembly version of the feature in all 83 checks. The empty slot handling was added later and checked the same way.
 
 Not covered by the emulator:
 
-- How the EPLD bit behaves with a Noctua fan on the real board.
-- Whether boot loader N.10.02 boots the image.
+- Whether boot loader N.10.02 boots this image. It booted the assembly version, which had no HP signature either but a smaller payload.
 - Interactive terminal input (the line editor handling `?`).
 - The SYSTEM generator with a real configuration database.
 
@@ -131,7 +142,7 @@ The image goes into the secondary slot. Primary stays stock.
    boot system flash secondary
    ```
 
-   If it comes up, the custom code is loaded: `show flash` lists build `133c` for secondary, and the `fan-speed-threshold` commands exist.
+   If it comes up, the custom code is loaded: `show flash` lists build `133c2` for secondary, and the `fan-speed-threshold` commands exist.
 
 3. Check that the EPLD bit assumption holds. No threshold is set yet, so the stock check is running:
 
@@ -159,5 +170,5 @@ To roll back to the stock firmware: `boot system flash primary`. The switch conf
 
 Risks:
 
-- Boot loader N.10.02 may check more than the CRC, or may not accept the larger payload (see [custom-code.md](custom-code.md#building)). Then secondary will not boot. Choose primary in the boot loader menu or with `boot system flash primary`.
+- Boot loader N.10.02 may not accept the larger payload (see [custom-code.md](custom-code.md#building)). Then secondary will not boot. Choose primary in the boot loader menu or with `boot system flash primary`.
 - With a threshold set, the check uses about 5 % of CPU time in the chassis task.

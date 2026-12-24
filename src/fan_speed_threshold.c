@@ -23,6 +23,9 @@
 #define MAX_FANS 7
 #define DEBOUNCE_READINGS 3      /* consecutive readings to change the state */
 #define LOAD_TRIES 60            /* fan checks to wait for /flash at boot */
+#define REAL_FANS 2              /* slots that always hold a fan on the J9279A */
+#define EMPTY_PROBES 5           /* measurements before a slot counts as empty */
+#define NO_TACH (-2)
 
 static const char path[] = "/flash/fanthr";
 static const char mounted_probe[] = "/flash/config.txt";
@@ -37,6 +40,9 @@ static uint32_t g_tries;
 /* Per fan number: debounced state (1 = failed) and readings against it. */
 static uint32_t g_state[MAX_FANS + 1];
 static uint32_t g_count[MAX_FANS + 1];
+/* Per fan number: has given a tach signal since boot; measurements without one. */
+static uint32_t g_seen[MAX_FANS + 1];
+static uint32_t g_probes[MAX_FANS + 1];
 
 static uint32_t hysteresis(uint32_t threshold)
 {
@@ -93,6 +99,20 @@ static __attribute__((noinline)) int32_t measure_rpm(int fan)
     return (int32_t)(quotient * 30 + remainder * 30 / shortest);
 }
 
+/* measure_rpm, or NO_TACH for an empty slot. The firmware always reports four
+   fan slots. The ones after REAL_FANS count as fans once they have given a
+   tach signal. */
+static __attribute__((noinline)) int32_t fan_rpm(int fan)
+{
+    int32_t rpm = measure_rpm(fan);
+    if (rpm > 0)
+        g_seen[fan] = 1;
+    if (rpm != 0 || fan <= REAL_FANS || g_seen[fan])
+        return rpm;
+    g_probes[fan]++;
+    return NO_TACH;
+}
+
 /* Read /flash/fanthr once. Until /flash is mounted, try again on later calls. */
 static __attribute__((noinline)) void load_config(void)
 {
@@ -128,13 +148,19 @@ static int fan_check(int fan)
 
     fw_set_max_fan(1);   /* same preparation as the stock check */
     fw_delay_ms(50);
-    int32_t rpm = measure_rpm(fan);
+    /* Measuring an empty slot takes the full 250 ms, so stop after a few tries. */
+    int empty = !g_seen[fan] && g_probes[fan] >= EMPTY_PROBES;
+    int32_t rpm = empty ? NO_TACH : fan_rpm(fan);
     uint32_t state = g_state[fan];
-    if (rpm < 0)
+    uint32_t below;
+    if (rpm == NO_TACH) {
+        below = fan_level((unsigned)fan - 1);   /* as the stock check */
+    } else if (rpm < 0) {
         return (int)state;   /* no time base: keep the state */
-
-    uint32_t limit = state ? g_threshold + hysteresis(g_threshold) : g_threshold;
-    uint32_t below = (uint32_t)rpm < limit;
+    } else {
+        uint32_t limit = state ? g_threshold + hysteresis(g_threshold) : g_threshold;
+        below = (uint32_t)rpm < limit;
+    }
     if (below == state) {
         g_count[fan] = 0;
         return (int)state;
@@ -261,7 +287,7 @@ static int show_handler(void *session, struct fw_cli_node *command, int context)
     else
         fw_printf("\n Fan speed threshold : factory default (hardware fan status)\n\n");
     for (unsigned fan = 1; fan <= fw_fan_count() && fan <= MAX_FANS; fan++) {
-        int32_t rpm = measure_rpm((int)fan);
+        int32_t rpm = fan_rpm((int)fan);
         const char *status = fw_fan_logged_state[fan] ? "Failed" : "OK";
         if (rpm < 0)
             fw_printf("  Fan %d :   n/a RPM  %-6s  Failures: %d\n", fan, status, fw_fan_failures[fan]);
