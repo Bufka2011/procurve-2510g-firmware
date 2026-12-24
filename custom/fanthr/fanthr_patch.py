@@ -75,15 +75,25 @@ fc_custom:
     li16 a0, 1
     jal F_DELAY_MS
     li16 a0, 50
-    jal measure_rpm
-    move a0, s0
     sll s1, s0, 2
+    la t0, g_probes             # a slot that never pulsed is not polled for 250 ms forever
+    addu t0, t0, s1
+    lw t1, 0(t0)
+    sltiu t1, t1, 5
+    beqz t1, fc_measured
+    li16 v0, -2
+    jal fan_rpm
+    move a0, s0
+fc_measured:
     la t0, g_rpm
     addu t0, t0, s1
     sw v0, 0(t0)
     la t3, g_state
     addu t3, t3, s1
     lw t4, 0(t3)                # debounced state: 0 = OK, 1 = failed
+    li16 t1, -2
+    beq v0, t1, fc_no_tach
+    nop
     bltz v0, fc_keep            # no time base: keep the state
     nop
     la t0, g_threshold
@@ -105,6 +115,7 @@ fc_custom:
     lw v0, 0(t0)
 fc_compare:
     sltu t6, v0, t5             # 1 = below the limit
+fc_decide:
     la t7, g_count
     addu t7, t7, s1
     beq t6, t4, fc_same
@@ -128,6 +139,53 @@ fc_out:
     lw s1, 20(sp)
     jr ra
     addiu sp, sp, 32
+fc_no_tach:                     # no tach signal: use the level the stock check uses
+    lui t0, %hi(EPLD_FAN_STATUS)
+    lbu t6, %lo(EPLD_FAN_STATUS)(t0)
+    addiu t1, s0, -1
+    srlv t6, t6, t1
+    b fc_decide
+    andi t6, t6, 1
+
+# ---------------------------------------------------------------------------
+# fan_rpm(a0 = fan) -> v0 = measure_rpm, or -2 for a slot without a tach signal.
+# The firmware always reports four fan slots, but the J9279A has fans only in
+# slots 1 and 2. Slots 3 and up count as fans once they have pulsed since boot.
+fan_rpm:
+    addiu sp, sp, -24
+    sw ra, 20(sp)
+    sw s0, 16(sp)
+    jal measure_rpm
+    move s0, a0
+    bltz v0, fr_out
+    nop
+    sll t1, s0, 2
+    la t0, g_seen
+    addu t0, t0, t1
+    la t2, g_probes
+    addu t2, t2, t1
+    beqz v0, fr_still
+    nop
+    li16 t3, 1
+    sw t3, 0(t0)
+    b fr_out
+    sw zero, 0(t2)
+fr_still:
+    sltiu t3, s0, 3
+    bnez t3, fr_out
+    nop
+    lw t3, 0(t0)
+    bnez t3, fr_out
+    nop
+    lw t3, 0(t2)
+    addiu t3, t3, 1
+    sw t3, 0(t2)
+    li16 v0, -2
+fr_out:
+    lw ra, 20(sp)
+    lw s0, 16(sp)
+    jr ra
+    addiu sp, sp, 24
 
 # hysteresis(a0 = threshold) -> v0 = max(threshold / 10, 100)
 hysteresis:
@@ -530,7 +588,7 @@ sw_loop:
     sltu t0, v0, s0
     bnez t0, sw_out
     nop
-    jal measure_rpm
+    jal fan_rpm
     move a0, s0
     move s2, v0
     sll t0, s0, 2
@@ -597,6 +655,9 @@ g_state:        .space 32       # per fan index (1..7) * 4
 g_count:        .space 32
 g_rpm:          .space 32
 g_valbuf:       .space 16
+.align 32
+g_seen:         .space 32       # 1 = this slot has produced tach pulses since boot
+g_probes:       .space 32       # measurements without a pulse on a slot never seen pulsing
 
 .align 4
 s_name:          .asciz "fan-speed-threshold"

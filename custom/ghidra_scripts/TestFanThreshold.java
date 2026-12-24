@@ -32,7 +32,7 @@ public class TestFanThreshold extends GhidraScript {
 
     // Patch labels, passed as script arguments.
     long fanCheck, measureRpm, loadConfig, saveHook, genSystem, cfgHandler, showHandler, cfgEntry,
-        gThreshold, gSaved, gLoaded, gTries, gState, gCount, gRpm;
+        gThreshold, gSaved, gLoaded, gTries, gState, gCount, gRpm, gSeen, gProbes;
 
     EmulatorHelper emu;
     byte[] patched;
@@ -64,6 +64,7 @@ public class TestFanThreshold extends GhidraScript {
         testRunningConfig();
         testMeasurement();
         testFanCheck();
+        testEmptySlots();
         testMonitorEndToEnd();
         testPersistence();
         testShow();
@@ -87,6 +88,7 @@ public class TestFanThreshold extends GhidraScript {
         showHandler = m.get("show_handler"); cfgEntry = m.get("cfg_entry");
         gThreshold = m.get("g_threshold"); gSaved = m.get("g_saved"); gLoaded = m.get("g_loaded");
         gTries = m.get("g_tries"); gState = m.get("g_state"); gCount = m.get("g_count"); gRpm = m.get("g_rpm");
+        gSeen = m.get("g_seen"); gProbes = m.get("g_probes");
     }
 
     void fresh() throws Exception {
@@ -552,6 +554,72 @@ public class TestFanThreshold extends GhidraScript {
         check(fanCheckOnce(2) == 1, "unplugged fan (line low) fails at 15000");
         w32(COUNT_PER_TICK, 0);
         check(fanCheckOnce(2) == 1, "without a time base the state is kept");
+    }
+
+    void testEmptySlots() throws Exception {
+        fresh();
+        tach = true;
+        stubs.put(0x802ca83cL, a -> 4L); // the real fan count on this board family
+        w32(gLoaded, 1);
+        w32(gThreshold, 3500);
+        rpm[0] = 4650;
+        rpm[1] = 4611;
+        stoppedLevel[2] = 0;
+        stoppedLevel[3] = 0;
+        boolean ok = true;
+        for (int i = 0; i < 12; i++) {
+            for (int fan = 1; fan <= 4; fan++) {
+                ok &= fanCheckOnce(fan) == 0;
+            }
+        }
+        check(ok, "two fans running, slots 3 and 4 empty: nothing is reported as failed");
+        check(r32(gProbes + 12) == 5 && r32(gProbes + 16) == 5, "empty slots are polled five times only");
+        long before = count;
+        fanCheckOnce(3);
+        check(count - before < cps / 100, "after that the check of an empty slot takes no polling time");
+        console.setLength(0);
+        call(showHandler, 0, 0, 0);
+        println("show with empty slots:\n" + console);
+        check(console.toString().matches("(?s).*Fan 3 :   n/a RPM  OK .*Fan 4 :   n/a RPM  OK .*"),
+            "show prints n/a RPM and OK for empty slots");
+        stoppedLevel[2] = 1;
+        fanCheckOnce(3);
+        fanCheckOnce(3);
+        check(fanCheckOnce(3) == 1, "a slot without tach still fails when the stock level says so");
+        stoppedLevel[2] = 0;
+        fanCheckOnce(3);
+        fanCheckOnce(3);
+        check(fanCheckOnce(3) == 0, "and recovers with it");
+
+        for (int level = 0; level < 2; level++) {
+            rpm[1] = 4611;
+            for (int i = 0; i < 3; i++) {
+                fanCheckOnce(2);
+            }
+            rpm[1] = 0;
+            stoppedLevel[1] = level;
+            fanCheckOnce(2);
+            fanCheckOnce(2);
+            check(fanCheckOnce(2) == 1, "fan 2 stopping with its line at " + level + " is still a failure");
+        }
+
+        w32(gProbes + 16, 0);
+        rpm[3] = 4600;
+        fanCheckOnce(4);
+        check(r32(gSeen + 16) == 1, "a real fan in slot 4 is recognised");
+        rpm[3] = 0;
+        fanCheckOnce(4);
+        fanCheckOnce(4);
+        check(fanCheckOnce(4) == 1, "and its stop is a failure");
+
+        fresh();
+        tach = true;
+        w32(gLoaded, 1);
+        w32(gThreshold, 3500);
+        stoppedLevel[0] = 0;
+        fanCheckOnce(1);
+        fanCheckOnce(1);
+        check(fanCheckOnce(1) == 1, "fan 1 dead since boot with its line low is a failure");
     }
 
     void testMonitorEndToEnd() throws Exception {

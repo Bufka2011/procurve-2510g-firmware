@@ -19,7 +19,7 @@ import fanthr_patch  # noqa: E402
 
 LABELS = ("fan_check", "measure_rpm", "load_config", "save_hook", "gen_system", "cfg_handler",
           "show_handler", "cfg_entry", "g_threshold", "g_saved", "g_loaded", "g_tries",
-          "g_state", "g_count", "g_rpm")
+          "g_state", "g_count", "g_rpm", "g_seen", "g_probes")
 
 
 def main() -> None:

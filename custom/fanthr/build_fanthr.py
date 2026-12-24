@@ -1,6 +1,6 @@
-"""Build Y_11_52_fanthr.swi from the original Y_11_52.swi.
+"""Build Y_11_52_fanthr2.swi from the original Y_11_52.swi.
 
-  py custom/fanthr/build_fanthr.py <Y_11_52.swi> <Y_11_52_fanthr.swi> [--payload-out FILE]
+  py custom/fanthr/build_fanthr.py <Y_11_52.swi> <Y_11_52_fanthr2.swi> [--payload-out FILE]
 
 The original image is only read. The script checks the SHA-256 of the original
 payload and the original bytes at every patch site before changing anything.
@@ -19,7 +19,7 @@ sys.path.insert(0, str(HERE.parent))
 import build_swi  # noqa: E402
 import fanthr_patch  # noqa: E402
 
-BUILD_TAG = "133ft"
+BUILD_TAG = "133ft2"
 
 
 def main() -> None:
